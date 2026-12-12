@@ -1,5 +1,14 @@
 name: Refresh ESPN projections and publish dashboard
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/refresh-dashboard.yml"
+      - "build_snapshot.py"
+      - "dashboard.html"
+      - "guillotine_odds.py"
+      - "test_actual_totals.py"
+      - "test_dashboard_actuals.js"
   push:
     branches: [main]
     paths:
@@ -13,19 +22,43 @@ on:
     # Refresh every 15 minutes.
     - cron: '*/15 * * * *'
   workflow_dispatch:
+
 permissions:
   contents: read
-  pages: write
-  id-token: write
-concurrency:
-  group: github-pages
-  cancel-in-progress: true
+
 jobs:
-  build-and-deploy:
+  validate:
+    name: Validate dashboard
     runs-on: ubuntu-latest
+    steps:
+      - name: Check out dashboard source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check actual score handling
+        run: |
+          python -m unittest -v test_actual_totals
+          node test_dashboard_actuals.js
+
+  build-and-deploy:
+    name: Build and deploy live dashboard
+    needs: validate
+    # Only the main branch can publish to GitHub Pages. A manual run on another
+    # branch still validates the code but cannot access ESPN secrets or deploy.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: true
     env:
       ESPN_S2: ${{ secrets.ESPN_S2 }}
       ESPN_SWID: ${{ secrets.ESPN_SWID }}
@@ -36,10 +69,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test actual score fallback before deployment
-        run: |
-          python -m unittest -v test_actual_totals
-          node test_dashboard_actuals.js
       - name: Verify ESPN secrets are configured
         id: credentials
         run: |
